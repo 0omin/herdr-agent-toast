@@ -1,4 +1,4 @@
-// herdr-agent-toast v1.4.0 · toast-chroma
+// herdr-agent-toast v1.5.0 · toast-chroma
 //
 // Chroma toast: every agent is a creature that grows with the tasks it
 // finishes. A finished task is a cleared quest worth XP for the agent that sent
@@ -8,7 +8,12 @@
 // hit and falls apart, and 1 fight in 20 it drops an item the creature has not
 // found yet. A skill is not a notification: it plays on the card of a cleared
 // quest, as dots that fly from the creature to the mob. Only found items can
-// be worn, and an item changes nothing but the creature's look.
+// be worn, and an item changes nothing but the creature's look. A golden quest
+// fights a golden mob, a combo as many mobs as its count (three at the most),
+// and a quest that brings a new form ends with the creature turning into it.
+// An agent that needs you is a boss: it stands on that card, and the agent's
+// next cleared quest fights it. A creature falls on its agent's GAME OVER card
+// and gets up on the next quest that agent clears.
 //
 // One mod, two jobs:
 // - The layout's "toast" mod. Herdr opens a copy for every notification with
@@ -26,8 +31,9 @@
 // - `menu` takes the keyboard for one key: P shows the party, E the gear.
 //   Bind it in keys.json, e.g. "cmd-shift-j": "toast-chroma.menu", then press
 //   that key, let go, and press P or E. `party` and `gear` open them directly.
-// - `preview` shows a card of a creature at its last form with a skill, a
-//   fight and a dropped item, a different agent each time. It earns nothing.
+// - `preview` shows a card of a creature at its last form, a different agent
+//   and the next scene each time: a dropped item, a golden mob, a combo, a new
+//   form, a boss, a beaten boss, a fall, a rise. It earns nothing.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -78,6 +84,9 @@ const GEAR_KEY = "toast-chroma.gear";
 // quest drops one the agent lacks DROP_ODDS of the time.
 const BAG_KEY = "toast-chroma.bag";
 const DROP_ODDS = 0.05;
+// What an agent carries to its next cleared quest: a boss to fight (it needed
+// you) and a fall to get up from (it sent an error). { Claude: { boss: true, down: true } }.
+const PENDING_KEY = "toast-chroma.pending";
 const PARTY_MAX = 6;
 
 // A skill on a card: DOTS dots wait at the creature for WAIT_MS, fly for
@@ -102,9 +111,29 @@ const FRESH_MS = 3000;
 // is hit when the first dot lands, and the beats after it move as much.
 const FIGHT = { enter: 1, hit: 2, gone: 3, burst: 4, fly: 5, over: 6 };
 const BEATS = [60, 760, 1200, 1260, 1900, 2300];
-// A mob is drawn MOB_PX px a square on a stage at least STAGE px high.
+// A boss on the card of an agent that needs you is not hit: it comes in,
+// stands, fades, and the text is back. The ms of each.
+const INTRO = [60, 1100, 1300];
+// A quest that brings a new form: after the fight the old form blinks under
+// EVO_DOTS bright dots, the new form shows as the dots fly out, and the text
+// is back. The ms of each after the fight.
+const EVO_DOTS = 12;
+const EVO = [0, 700, 1150];
+const EVO_OUT_MS = 450;
+const FLICKER = { from: 0.15, to: 1, period: 110 };
+// A fallen creature stands SINK squares lower and dimmed. It falls FALL_MS
+// after its GAME OVER card is drawn; on its next cleared quest it gets up
+// first (RISE_MS), and the skill and the fight start after that.
+const SINK = 4;
+const DIM = 0.45;
+const FALL_MS = 300;
+const RISE_MS = 500;
+// A mob is drawn MOB_PX px a square on a stage at least STAGE px high. A combo
+// brings a mob for each step, MOB_MAX at the most, MOB_GAP squares apart.
 const MOB_PX = 2;
 const STAGE = 40;
+const MOB_MAX = 3;
+const MOB_GAP = 4;
 // How far the creature itself moves while its skill plays, in squares [right, down].
 const POSE = { dash: [8, -2], slam: [0, -6], ward: [0, 1], eruption: [0, -4], other: [1, -2] };
 // Motion: the bar of a level-up blinks, an agent that needs you shakes, a
@@ -120,6 +149,7 @@ const LABEL = {
   up: "LEVEL UP!",
   evolved: "EVOLVED!",
   golden: "GOLDEN QUEST!",
+  defeated: "BOSS DEFEATED!",
   error: "GAME OVER",
   warning: "DANGER AHEAD",
   info: "NEW MESSAGE",
@@ -216,6 +246,33 @@ const MOBS = [
     ],
   },
 ];
+
+// A golden quest's mob: its color, shade and light in gold.
+const GOLD = { m: "#F2C94C", n: "#B8860B", l: "#FFF3B0" };
+// The boss: it stands on the card of an agent that needs you, and that agent's
+// next cleared quest fights it. h and H are its horns, r the red of its eyes.
+const BOSS = {
+  name: "WARDEN",
+  tones: { m: "#D9D2C1", n: "#8C8473", l: "#F8F4E9", r: "#FF4D5A", h: "#6E5BA8", H: "#463772" },
+  px: [
+    "h..................h",
+    "hh................hh",
+    "hHh...mmmmmmmm...hHh",
+    ".hHhmmllmmmmmmmmhHh.",
+    "..hmmllmmmmmmmmmmh..",
+    "..mmlmmmmmmmmmmmmn..",
+    "..mmmmmmmmmmmmmmmn..",
+    "..mkkkkkmmmmkkkkkn..",
+    "..mkrrkkmmmmkkrrkn..",
+    "..mkrrkkmmmmkkrrkn..",
+    "..mmkkkmmkkmmkkkmn..",
+    "...mmmmmkkkkmmmmn...",
+    "....mmmmmmmmmmmn....",
+    "....mkmkmkmkmkmn....",
+    "....mmmmmmmmmmnn....",
+    ".....nnnnnnnnnn.....",
+  ],
+};
 
 // Posted by `herdr-app do toast-chroma.demo`, shown top to bottom. The first
 // two have the titles and levels Herdr itself uses.
@@ -359,6 +416,8 @@ export default class ToastChroma extends View {
       const card = cardOf(p, 0);
       const now = Date.now();
       let earned = {};
+      const pending = objOf(shared(PENDING_KEY));
+      const mine = objOf(pending[card.name]);
       // Only an agent's cleared quest earns: the XP is that agent's.
       if (card.kind === "done" && card.name) {
         const all = objOf(shared(XP_KEY));
@@ -384,10 +443,21 @@ export default class ToastChroma extends View {
         const left = creatureOf(card.name).items.filter((it) => !found.includes(it.id));
         const loot = left.length > 0 && Math.random() < DROP_ODDS ? left[Math.floor(Math.random() * left.length)].id : null;
         if (loot) setShared(BAG_KEY, { ...objOf(shared(BAG_KEY)), [card.name]: [...found, loot] });
-        earned = { xp, gain, combo, golden, step, skill, loot, mob: Math.floor(Math.random() * MOBS.length) };
+        // What the agent carried here: the boss this quest fights, the fall it gets up from.
+        if (mine.boss || mine.down) {
+          delete pending[card.name];
+          setShared(PENDING_KEY, pending);
+        }
+        earned = { xp, gain, combo, golden, step, skill, loot, mob: Math.floor(Math.random() * MOBS.length), was: before.stage, boss: Boolean(mine.boss), rose: Boolean(mine.down) };
+      } else if (card.name && (card.kind === "needs" || card.kind === "error")) {
+        // An agent that needs you leaves a boss for its next cleared quest, an error a fall.
+        const key = card.kind === "needs" ? "boss" : "down";
+        if (!mine[key]) setShared(PENDING_KEY, { ...pending, [card.name]: { ...mine, [key]: true } });
       }
       // A cleared quest keeps the XP total of the moment it arrived, what it
-      // gained, the skill it plays, the mob it fights and the item that dropped. No end time: a card stays until it is clicked.
+      // gained, the skill it plays, the mob it fights, the item that dropped,
+      // the form it had before (`was`), and whether it fights a boss and gets
+      // up from a fall. No end time: a card stays until it is clicked.
       queue.push({ ...card, ...earned, at: now, until: 0 });
       closeOverlay(p.overlay);
       return;
@@ -401,8 +471,10 @@ export default class ToastChroma extends View {
     // Cards of `preview`, drawn over the queue and never saved.
     this.samples = [];
     this.turn = 0;
-    // How far each card's skill and fight have played: card id to { phase, beat }
-    // (phase: 0 waiting, 1 flying, 2 striking, 3 over; beat: see FIGHT).
+    // How far each card's scenes have played: card id to { phase, beat, evo, down }
+    // (phase: 0 waiting, 1 flying, 2 striking, 3 over; beat: see FIGHT; evo: 0
+    // the old form, 1 it blinks, 2 the new form and the dots fly out, 3 over;
+    // down: the creature has fallen).
     this.fx = new Map();
     // What shows in place of the cards: null, "menu", "party" or "gear"; in the gear,
     // the agent `sel` of the roster. `back` is the pane the keyboard came from.
@@ -526,126 +598,173 @@ export default class ToastChroma extends View {
     setShared(GEAR_KEY, { ...all, [who.name]: all[who.name] === id ? null : id });
   }
 
-  // `preview`: a cleared quest of the next agent, at its last form. Its mob
-  // drops the item the creature wears.
+  // `preview`: a card of the next agent at its last form, and the next scene:
+  // a cleared quest whose mob drops the item the creature wears, a golden
+  // one, a combo, one that brings the last form, a boss, a quest that fights
+  // it, a fall, and a quest the creature gets up on.
   preview() {
     const names = Object.keys(CREATURES);
     const name = names[this.turn % names.length];
     const c = CREATURES[name];
     const k = this.turn % c.skills.length;
     const mob = this.turn % MOBS.length;
+    const turn = this.turn;
     this.turn += 1;
     const wear = c.items[this.turn % c.items.length].id;
     const now = Date.now();
+    const last = c.forms.length - 1;
+    const quest = { kind: "done", title: `${name} finished`, gain: XP_PER_CLEAR, combo: 1, step: "", skill: { ...c.skills[k], fresh: false }, mob };
+    const scenes = [
+      { ...quest, loot: wear },
+      { ...quest, golden: true, gain: XP_PER_CLEAR * GOLDEN_TIMES },
+      { ...quest, combo: MOB_MAX, gain: XP_PER_CLEAR + (MOB_MAX - 1) * COMBO_BONUS },
+      { ...quest, step: "evolved", was: last - 1, xp: (firstLevel(last) - 1) * XP_PER_LEVEL },
+      { kind: "needs", title: `${name} needs you` },
+      { ...quest, boss: true },
+      { kind: "error", title: name },
+      { ...quest, rose: true },
+    ];
     const card = {
       id: `sample-${now}`,
       sample: true,
-      kind: "done",
       name,
       color: c.color,
-      title: `${name} finished`,
       body: "A preview: nothing is earned",
       xp: LAST_LEVEL * XP_PER_LEVEL,
-      gain: XP_PER_CLEAR,
-      combo: 1,
-      step: "",
-      skill: { ...c.skills[k], fresh: false },
       wear,
-      loot: wear,
-      mob,
       at: now,
       until: now + PREVIEW_MS,
+      ...scenes[turn % scenes.length],
     };
     this.samples = [card, ...this.samples].slice(0, KEEP);
   }
 
-  // How far the skill and the fight of card `n` have played. The first time a
-  // fresh card is drawn their steps are put on timers; each one draws again.
+  // How far the scenes of card `n` (a card of an agent) have played. The
+  // first time a fresh card is drawn their steps are put on timers, as
+  // [ms, value]; each one draws again. An old card shows how its scenes end.
   playOf(n) {
     let f = this.fx.get(n.id);
     if (!f) {
       const fresh = Date.now() - Number(n.at) <= FRESH_MS;
-      f = { phase: fresh && n.skill ? 0 : 3, beat: fresh && n.mob != null ? 0 : FIGHT.over };
+      const fight = fresh && n.kind === "done" && n.mob != null;
+      const intro = fresh && n.kind === "needs";
+      const evolves = fight && n.step === "evolved" && Boolean(creatureOf(n.name).forms[n.was]);
+      f = {
+        phase: fight && n.skill ? 0 : 3,
+        beat: fight || intro ? 0 : FIGHT.over,
+        evo: evolves ? 0 : 3,
+        down: n.kind === "error" ? !fresh : fight && Boolean(n.rose),
+      };
       this.fx.set(n.id, f);
-      const play = (key, times) =>
-        times.forEach((ms, i) =>
+      const play = (key, steps) =>
+        steps.forEach(([ms, v]) =>
           this.after(ms, (cx) => {
-            f[key] = i + 1;
+            f[key] = v;
             cx.notify();
           }),
         );
-      const late = f.phase === 0 ? SHAPED_MS + STRIKE_MS - BEATS[FIGHT.hit - 1] : 0;
-      if (f.phase === 0) play("phase", [WAIT_MS, SHAPED_MS, SHAPED_MS + STRIKE_MS + DOTS * STRIKE_DELAY + IMPACT_MS]);
-      if (f.beat === 0) play("beat", BEATS.map((ms, i) => (i < FIGHT.hit - 1 ? ms : ms + late)));
+      // A fallen creature gets up before its skill and its fight start.
+      const wait = fight && f.down ? RISE_MS : 0;
+      const late = wait + (f.phase === 0 ? SHAPED_MS + STRIKE_MS - BEATS[FIGHT.hit - 1] : 0);
+      // The new form comes when the fight is done, and the text after that.
+      const turn = (n.loot ? BEATS[FIGHT.over - 1] : BEATS[FIGHT.fly - 1]) + late;
+      const end = evolves ? turn + EVO[2] + 150 : BEATS[FIGHT.over - 1] + late;
+      if (n.kind === "error" && fresh) play("down", [[FALL_MS, true]]);
+      if (wait) play("down", [[60, false]]);
+      if (f.phase === 0) play("phase", [WAIT_MS, SHAPED_MS, SHAPED_MS + STRIKE_MS + DOTS * STRIKE_DELAY + IMPACT_MS].map((ms, i) => [wait + ms, i + 1]));
+      if (fight) play("beat", BEATS.map((ms, i) => [i === FIGHT.over - 1 ? end : i < FIGHT.hit - 1 ? wait + ms : ms + late, i + 1]));
+      if (intro) play("beat", [[INTRO[0], FIGHT.enter], [INTRO[1], FIGHT.gone], [INTRO[2], FIGHT.over]]);
+      if (evolves) play("evo", EVO.map((ms, i) => [turn + ms, i + 1]));
     }
     return f;
   }
 
   // Where the fight of card `n` is drawn, in px: a stage `wide` by `H` over
-  // the card's text, as high as the creature at the least, and on it the mob,
-  // `mw` by `mh`, `rest` from the left, its feet at `ground`: the line the
-  // creature stands on (the stage is centered on the creature).
-  stageOf(n, form, sq) {
-    const mob = MOBS[(Number(n.mob) || 0) % MOBS.length];
+  // the card's text, as high as the creature at the least (`w` by `h` squares
+  // is the room the creature takes), and on it `count` mobs, each `mw` by
+  // `mh` and `pitch` from the one before, the first `rest` from the left,
+  // their feet at `ground`: the line the creature stands on (the stage is
+  // centered on the creature), or `drop` under it when the mob is too tall
+  // for that. The boss comes alone, a golden quest's mob in gold.
+  stageOf(n, [w, h], sq) {
+    const boss = Boolean(n.boss) || n.kind === "needs";
+    const mob = boss ? BOSS : MOBS[(Number(n.mob) || 0) % MOBS.length];
     const px = MOB_PX * sq;
-    const wide = this.width - 32 - form.box[2] * sq;
+    const wide = this.width - 32 - w * sq;
     const mw = mob.px[0].length * px;
-    const H = Math.max(STAGE * sq, form.box[3] * sq);
-    return { mob, px, wide, mw, mh: mob.px.length * px, H, ground: (H + form.box[3] * sq) / 2, rest: Math.max(0, wide - mw - 2 * sq) };
+    const mh = mob.px.length * px;
+    const pitch = mw + MOB_GAP * sq;
+    // As many mobs as the combo counts, and no more than fit.
+    const count = boss ? 1 : Math.max(1, Math.min(Number(n.combo) || 1, MOB_MAX, Math.floor((wide - 2 * sq + MOB_GAP * sq) / pitch)));
+    const H = Math.max(STAGE * sq, h * sq);
+    const line = (H + h * sq) / 2;
+    // The mob and its HP bar (7 squares) stay on the stage.
+    const ground = Math.max(line, mh + 7 * sq);
+    const tones = { ...MOB_TONES, ...mob.tones, ...(n.golden ? GOLD : {}) };
+    return { mob, tones, px, wide, mw, mh, pitch, count, H, ground, drop: ground - line, rest: Math.max(0, wide - (count - 1) * pitch - mw - 2 * sq) };
   }
 
-  // The fight of a cleared quest, drawn over the card's text: the mob comes in
-  // from the right under its HP bar, blinks when it is hit, and bursts into
-  // four pieces; the item it dropped pops up and flies to the creature. Native
-  // motion moves left, top, width and opacity.
-  arena(t, n, c, form, beat, sq) {
+  // The fight of a cleared quest, drawn over the card's text: the mobs come in
+  // from the right, each under its HP bar, blink when they are hit, and burst
+  // into four pieces each; the item that dropped pops up and flies to the
+  // creature. On the card of an agent that needs you (`intro`) the boss comes
+  // in, stands and fades. Native motion moves left, top, width and opacity.
+  arena(t, n, c, room, beat, sq) {
     const F = FIGHT;
-    const { mob, px, wide, mw, mh, H, ground, rest } = this.stageOf(n, form, sq);
-    const mid = rest + mw / 2;
+    const { mob, tones, px, wide, mw, mh, pitch, count, H, ground, rest } = this.stageOf(n, room, sq);
+    const intro = n.kind === "needs";
+    const each = Array.from({ length: count }, (_, k) => k);
+    const mid = rest + ((count - 1) * pitch + mw) / 2;
     const midY = ground - mh / 2;
     const red = t.ansi1 ?? "#E5484D";
     const item = c.items.find((it) => it.id === n.loot);
-    const drawn = blocks(mob.px, { ...MOB_TONES, ...mob.tones }, px);
     const stage = div()
       .relative()
       .flex_none()
       .w(wide)
       .h(H)
-      .when(beat < F.gone, (el) =>
-        el.child(
-          v_flex()
-            .id(`toast-chroma-mob-${n.id}`)
-            .absolute()
-            .top(ground - mh - 7 * sq)
-            .left(beat < F.enter ? wide + 8 * sq : beat === F.hit ? rest + 4 * sq : rest)
-            .transition("left", { duration: 180, easing: "ease-out" })
-            .items_center()
-            .gap(3 * sq)
-            .child(
-              div()
-                .w(30 * sq)
-                .h(4 * sq)
-                .bg(t.selection)
-                .child(div().id(`toast-chroma-hp-${n.id}`).h(4 * sq).w(beat < F.hit ? 30 * sq : 0).bg(red).transition("width", { duration: 300 })),
-            )
-            .child(beat === F.hit ? div().relative().flex_none().child(drawn).loop("opacity", { from: 0.2, to: 1, period: 140 }) : drawn),
+      .when(beat < F.gone || intro, (el) =>
+        el.children(
+          each.map((k) => {
+            const drawn = blocks(mob.px, tones, px);
+            return v_flex()
+              .id(`toast-chroma-mob-${n.id}-${k}`)
+              .absolute()
+              .top(ground - mh - 7 * sq)
+              .left((beat < F.enter ? wide + 8 * sq : beat === F.hit ? rest + 4 * sq : rest) + k * pitch)
+              .opacity(beat < F.gone ? 1 : 0)
+              .transition("left", { duration: 180, easing: "ease-out" })
+              .transition("opacity", { duration: 200 })
+              .items_center()
+              .gap(3 * sq)
+              .child(
+                div()
+                  .w(30 * sq)
+                  .h(4 * sq)
+                  .bg(t.selection)
+                  .child(div().id(`toast-chroma-hp-${n.id}-${k}`).h(4 * sq).w(beat < F.hit ? 30 * sq : 0).bg(red).transition("width", { duration: 300 })),
+              )
+              .child(beat === F.hit ? div().relative().flex_none().child(drawn).loop("opacity", { from: 0.2, to: 1, period: 140 }) : drawn);
+          }),
         ),
       )
-      .when(beat >= F.gone, (el) =>
+      .when(beat >= F.gone && !intro, (el) =>
         el.children(
-          [[-14, -10], [12, -14], [-18, 4], [16, 2]].map(([dx, dy], i) =>
-            div()
-              .id(`toast-chroma-shard-${n.id}-${i}`)
-              .absolute()
-              .left(mid - 2 * sq + (beat >= F.burst ? dx * sq : 0))
-              .top(midY - 2 * sq + (beat >= F.burst ? dy * sq : 0))
-              .w(4 * sq)
-              .h(4 * sq)
-              .bg(mob.tones.m)
-              .opacity(beat >= F.burst ? 0 : 1)
-              .transition("left", { duration: 300 })
-              .transition("top", { duration: 300 })
-              .transition("opacity", { duration: 300 }),
+          each.flatMap((k) =>
+            [[-14, -10], [12, -14], [-18, 4], [16, 2]].map(([dx, dy], i) =>
+              div()
+                .id(`toast-chroma-shard-${n.id}-${k}-${i}`)
+                .absolute()
+                .left(rest + k * pitch + mw / 2 - 2 * sq + (beat >= F.burst ? dx * sq : 0))
+                .top(midY - 2 * sq + (beat >= F.burst ? dy * sq : 0))
+                .w(4 * sq)
+                .h(4 * sq)
+                .bg(tones.m)
+                .opacity(beat >= F.burst ? 0 : 1)
+                .transition("left", { duration: 300 })
+                .transition("top", { duration: 300 })
+                .transition("opacity", { duration: 300 }),
+            ),
           ),
         ),
       )
@@ -669,55 +788,107 @@ export default class ToastChroma extends View {
   // The creature of a card: its body, which leans into its skill (with no
   // skill it lunges at the mob when it hits), and the skill's dots. The motion
   // is Herdr's own: the dots are drawn at their start, then at the end of their
-  // skill's way, then on the mob, and `transition` moves them.
-  actor(n, c, form, sq, wear) {
-    const [, , w, h] = form.box;
-    const { phase, beat } = this.playOf(n);
+  // skill's way, then on the mob, and `transition` moves them. A fallen
+  // creature stands lower and dimmed. On a quest that brought `form` the
+  // creature has the room of both forms (`room`, in squares), stands in the
+  // middle of it on its lower edge, and shows the form it had (`old`) until
+  // the fight is done; then it blinks and `form` shows.
+  actor(n, c, form, old, room, sq, wear) {
+    const { phase, beat, evo, down } = this.playOf(n);
+    const shown = evo < 2 && old ? old : form;
+    const [, , w, h] = shown.box;
+    const [rw, rh] = room;
+    const side = Math.floor((rw - w) / 2);
     const cue = n.skill?.cue;
     const [dx, dy] = phase === 1 ? (POSE[cue] ?? POSE.other) : !cue && beat === FIGHT.hit ? [6, 0] : [0, 0];
     const lean = { duration: 180, easing: "ease-out" };
+    const fall = { duration: 400, easing: "ease-out" };
+    const bright = mix(c.color, [255, 248, 219], 0.69);
+    const drawn = body(c, shown, sq, wear);
+    // The middle of the first mob, from the top left of the creature: the
+    // stage starts 8 px to the right of the creature's room, and the mob
+    // stands on the creature's line, or `drop` under it.
+    const s = this.stageOf(n, room, sq);
+    const hit = [(rw - side) * sq + 8 + s.rest + s.mw / 2, h * sq + s.drop - s.mh / 2];
+    const dots =
+      phase > 2
+        ? []
+        : dotsOf(cue, w, h).map(([from, to], i) => {
+            const [x, y] = phase === 0 ? from : to;
+            const size = (i % 4 === 0 ? 3 : 2) * sq;
+            const strike = phase === 2;
+            const fly = strike ? { duration: STRIKE_MS, delay: i * STRIKE_DELAY, easing: "ease-in" } : { duration: FLY_MS, delay: i * DOT_DELAY, easing: "ease-out" };
+            return div()
+              .id(`toast-chroma-dot-${n.id}-${i}`)
+              .absolute()
+              // The dots go to the mobs in turn, and land a little apart.
+              .left(strike ? hit[0] + (i % s.count) * s.pitch + ((i % 5) - 2) * 3 * sq : x * sq)
+              .top(strike ? hit[1] + ((i % 3) - 1) * 4 * sq : y * sq)
+              .w(size)
+              .h(size)
+              .bg(i % 4 === 0 ? bright : c.color)
+              .opacity(phase === 1 ? 1 : 0)
+              .transition("left", fly)
+              .transition("top", fly)
+              .transition("opacity", strike ? { duration: IMPACT_MS, delay: STRIKE_MS + i * STRIKE_DELAY } : { duration: 150 });
+          });
     const el = div()
-      .relative()
-      .flex_none()
+      .absolute()
+      .left(side * sq)
+      .top((rh - h) * sq)
       .w(w * sq)
       .h(h * sq)
       .child(
         div()
-          .id(`toast-chroma-body-${n.id}`)
+          .id(`toast-chroma-fall-${n.id}`)
           .absolute()
-          .left(dx * sq)
-          .top(dy * sq)
-          .transition("left", lean)
-          .transition("top", lean)
-          .child(body(c, form, sq, wear)),
+          .left(0)
+          .top(down ? SINK * sq : 0)
+          .opacity(down ? DIM : 1)
+          .transition("top", fall)
+          .transition("opacity", fall)
+          .child(
+            div()
+              .id(`toast-chroma-body-${n.id}`)
+              .absolute()
+              .left(dx * sq)
+              .top(dy * sq)
+              .transition("left", lean)
+              .transition("top", lean)
+              .child(evo === 1 ? div().relative().flex_none().child(drawn).loop("opacity", FLICKER) : drawn),
+          ),
+      )
+      .children(dots);
+    return div()
+      .relative()
+      .flex_none()
+      .w(rw * sq)
+      .h(rh * sq)
+      .child(el)
+      // The dots of a new form: on the creature while it blinks, then out in a ring.
+      .when(evo === 1 || evo === 2, (b) =>
+        b.children(
+          Array.from({ length: EVO_DOTS }, (_, i) => {
+            const a = (Math.PI * 2 * i) / EVO_DOTS;
+            const far = evo === 2 ? 1 : 0;
+            const size = (i % 2 === 0 ? 3 : 2) * sq;
+            const fly = { duration: EVO_OUT_MS, easing: "ease-out" };
+            return div()
+              .id(`toast-chroma-evo-${n.id}-${i}`)
+              .absolute()
+              .left((rw / 2 + Math.cos(a) * (3 + far * (rw / 2 + 3))) * sq)
+              .top((rh - form.box[3] / 2 + Math.sin(a) * (3 + far * (form.box[3] / 2 + 3))) * sq)
+              .w(size)
+              .h(size)
+              .bg(i % 2 === 0 ? bright : c.color)
+              .opacity(far ? 0 : 1)
+              .transition("left", fly)
+              .transition("top", fly)
+              // They stay bright on their way and go out at the end of it.
+              .transition("opacity", { duration: 150, delay: EVO_OUT_MS - 150 });
+          }),
+        ),
       );
-    if (phase > 2) return el;
-    const bright = mix(c.color, [255, 248, 219], 0.69);
-    // The middle of the mob, from the top left of the creature: the stage
-    // starts 8 px to its right, and the mob stands on the creature's line.
-    const s = this.stageOf(n, form, sq);
-    const hit = [w * sq + 8 + s.rest + s.mw / 2, h * sq - s.mh / 2];
-    return el.children(
-      dotsOf(cue, w, h).map(([from, to], i) => {
-        const [x, y] = phase === 0 ? from : to;
-        const size = (i % 4 === 0 ? 3 : 2) * sq;
-        const strike = phase === 2;
-        const fly = strike ? { duration: STRIKE_MS, delay: i * STRIKE_DELAY, easing: "ease-in" } : { duration: FLY_MS, delay: i * DOT_DELAY, easing: "ease-out" };
-        return div()
-          .id(`toast-chroma-dot-${n.id}-${i}`)
-          .absolute()
-          // On the mob the dots land a little apart.
-          .left(strike ? hit[0] + ((i % 5) - 2) * 3 * sq : x * sq)
-          .top(strike ? hit[1] + ((i % 3) - 1) * 4 * sq : y * sq)
-          .w(size)
-          .h(size)
-          .bg(i % 4 === 0 ? bright : c.color)
-          .opacity(phase === 1 ? 1 : 0)
-          .transition("left", fly)
-          .transition("top", fly)
-          .transition("opacity", strike ? { duration: IMPACT_MS, delay: STRIKE_MS + i * STRIKE_DELAY } : { duration: 150 });
-      }),
-    );
   }
 
   bar(t, lit, tone) {
@@ -736,18 +907,22 @@ export default class ToastChroma extends View {
     const xp = xpOf(n.xp ?? objOf(shared(XP_KEY))[n.name]);
     const rank = rankOf(xp);
     const form = c?.forms[rank.stage];
+    // The form it had before a quest that brought this one, and the room of both.
+    const old = (n.step === "evolved" && c?.forms[n.was]) || null;
+    const room = form ? [Math.max(form.box[2], old?.box[2] ?? 0), Math.max(form.box[3], old?.box[3] ?? 0)] : null;
     const done = n.kind === "done" && Boolean(c);
     const combo = Number(n.combo) || 0;
-    const heading = `${LABEL[n.step === "evolved" ? "evolved" : n.golden ? "golden" : n.step || n.kind] ?? LABEL.info}${combo > 1 ? ` x${combo}` : ""}`;
+    const heading = `${LABEL[n.step === "evolved" ? "evolved" : n.golden ? "golden" : n.boss ? "defeated" : n.step || n.kind] ?? LABEL.info}${combo > 1 ? ` x${combo}` : ""}`;
     const note = done ? `+${Number(n.gain) || XP_PER_CLEAR} XP` : n.kind === "needs" && n.action?.name ? LABEL.open : "";
     const glyph = (size) => {
       const g = div().flex_none().text_size(size).font_bold().text_color(tone);
       return kind.glyph.length > 1 ? g.frames(kind.glyph, kind.ms) : g.child(kind.glyph[0]);
     };
     const bar = this.bar(t, done ? Math.floor(rank.part * SEGMENTS) : SEGMENTS, tone);
-    const lead = c ? this.actor(n, c, form, sq, n.wear ?? wornOf(n.name, rank)) : glyph(20).w(24).text_center();
-    // While the fight plays it takes the place of the text.
-    const beat = done ? this.playOf(n).beat : FIGHT.over;
+    const lead = c ? this.actor(n, c, form, old, room, sq, n.wear ?? wornOf(n.name, rank)) : glyph(20).w(24).text_center();
+    // While the fight plays it takes the place of the text; so does the boss
+    // on the card of an agent that needs you.
+    const beat = c && (done || n.kind === "needs") ? this.playOf(n).beat : FIGHT.over;
     const loot = c?.items.find((it) => it.id === n.loot);
 
     const face = h_flex()
@@ -775,7 +950,7 @@ export default class ToastChroma extends View {
           .relative()
           .flex_1()
           .overflow_hidden()
-          .when(beat < FIGHT.over, (el) => el.child(this.arena(t, n, c, form, beat, sq)))
+          .when(beat < FIGHT.over, (el) => el.child(this.arena(t, n, c, room, beat, sq)))
           .child(
             v_flex()
               .id(`toast-chroma-text-${n.id}`)

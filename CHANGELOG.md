@@ -7,6 +7,19 @@ Each mod's `main.js` starts with the version it was released in.
 - MINOR: something new (an example, an agent, a kind of notification).
 - PATCH: fixes (bugs, colors, words, docs).
 
+## v1.5.0
+
+- `toast-chroma` gains five scenes on its cards.
+  - A golden quest fights a golden mob.
+  - A combo fights as many mobs as its count, three at the most.
+  - A quest that reaches a new form ends with the creature blinking and turning into it.
+  - An agent that needs you is a boss that stands on its card; the agent's next cleared quest fights it and says `BOSS DEFEATED!`.
+  - A creature falls on its agent's `GAME OVER` card and gets up on the next quest that agent clears.
+- `preview` shows these in turn, eight scenes in all.
+- The XP is as before: none of the scenes adds or takes any.
+- Which agents have a boss to beat or are fallen is kept in a new key, `toast-chroma.pending`.
+- Nothing in your setup needs to change.
+
 ## v1.4.0
 
 - New example: `toast-chroma`.
