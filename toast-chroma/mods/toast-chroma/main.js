@@ -684,7 +684,7 @@ export default class ToastChroma extends View {
   // is the room the creature takes), and on it `count` mobs, each `mw` by
   // `mh` and `pitch` from the one before, the first `rest` from the left,
   // their feet at `ground`: the line the creature stands on (the stage is
-  // centered on the creature), or `drop` under it when the mob is too tall
+  // centered on the creature), or `drop` under it when the boss is too tall
   // for that. The boss comes alone, a golden quest's mob in gold.
   stageOf(n, [w, h], sq) {
     const boss = Boolean(n.boss) || n.kind === "needs";
@@ -698,8 +698,8 @@ export default class ToastChroma extends View {
     const count = boss ? 1 : Math.max(1, Math.min(Number(n.combo) || 1, MOB_MAX, Math.floor((wide - 2 * sq + MOB_GAP * sq) / pitch)));
     const H = Math.max(STAGE * sq, h * sq);
     const line = (H + h * sq) / 2;
-    // The mob and its HP bar (7 squares) stay on the stage.
-    const ground = Math.max(line, mh + 7 * sq);
+    // The boss and its HP bar (7 squares) stay on the stage.
+    const ground = boss ? Math.max(line, mh + 7 * sq) : line;
     const tones = { ...MOB_TONES, ...mob.tones, ...(n.golden ? GOLD : {}) };
     return { mob, tones, px, wide, mw, mh, pitch, count, H, ground, drop: ground - line, rest: Math.max(0, wide - (count - 1) * pitch - mw - 2 * sq) };
   }
@@ -742,7 +742,7 @@ export default class ToastChroma extends View {
                   .w(30 * sq)
                   .h(4 * sq)
                   .bg(t.selection)
-                  .child(div().id(`toast-chroma-hp-${n.id}-${k}`).h(4 * sq).w(beat < F.hit ? 30 * sq : 0).bg(red).transition("width", { duration: 300 })),
+                  .child(div().id(`toast-chroma-hp-${n.id}-${k}`).h(4 * sq).w(beat < F.hit || intro ? 30 * sq : 0).bg(red).transition("width", { duration: 300 })),
               )
               .child(beat === F.hit ? div().relative().flex_none().child(drawn).loop("opacity", { from: 0.2, to: 1, period: 140 }) : drawn);
           }),

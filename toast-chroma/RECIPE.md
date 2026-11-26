@@ -76,12 +76,12 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   - Golden: the mob of a golden quest is drawn in gold (`#F2C94C`, shade `#B8860B`, light `#FFF3B0`; its white, its black, a mushroom's stem and a boss's eyes and horns keep their color), and so are its pieces.
   - Combo: a x2 quest fights 2 mobs of the same kind and x3 and on fight 3, 4 squares apart.
     They come in, are hit and burst together, and the skill's dots go to them in turn.
-    Only as many as fit are drawn: 2 on a card 200 px wide.
+    Only as many as fit are drawn: on a card 200 px wide 2 or 3, by the width of the creature and of the mob.
   - New form: on a quest that reaches a new form the creature fights in the form it had.
     When the fight is done (1,900 ms; 2,300 ms when an item dropped; 510 ms later on a card that plays a skill) it blinks for 700 ms (`.loop("opacity", { from: 0.15, to: 1, period: 110 })`) under a small ring of 12 bright dots, then the new form shows and the dots fly out past its edge in 450 ms; the text is back 1,300 ms after the blinking began.
     On that card the creature's place is as wide as the wider of the two forms and as high as the higher.
   - Boss: on a boss card a boss (a horned skull, 20 by 16 squares) slides in where the text is, stands under a full HP bar, fades at 1,100 ms, and at 1,300 ms the text is back.
-    The next cleared quest of that agent fights the boss in the place of a mob, alone whatever the combo, and its heading is `BOSS DEFEATED!`.
+    The next cleared quest of that agent fights the boss in the place of a mob, alone whatever the combo, and its heading is `BOSS DEFEATED!` (unless the quest is golden or reaches a new form: those headings come first).
   - Fall: 300 ms after an agent's `GAME OVER` card is drawn its creature sinks 4 squares and dims to 45% opacity, in 400 ms, and stays so on that card.
     On the next cleared quest of that agent the creature starts fallen and gets up first; the skill and the fight start 500 ms later.
 - Items: a creature has two items, and each must be found before it can be worn.
