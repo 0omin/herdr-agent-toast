@@ -1,4 +1,4 @@
-// herdr-agent-toast v1.5.0 · toast-chroma
+// herdr-agent-toast v1.4.0 · toast-chroma
 //
 // Chroma toast: every agent is a creature that grows with the tasks it
 // finishes. A finished task is a cleared quest worth XP for the agent that sent

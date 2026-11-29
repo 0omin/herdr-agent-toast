@@ -218,7 +218,7 @@ The picture shows two cards of the `preview` command (creatures at their last fo
 - The menu takes the keyboard, like `pick`: while it shows, keys do not reach the terminal.
 - A floating block is cut off at the edges of the node it floats on; in a narrow node pass a `width` that fits.
 - Agent colors are fixed hex values; on a light theme the pale ones (Cursor, Antigravity, oh-my-pi) are faint.
-- Tested with Herdr app 0.1.17 on macOS, on a 2x screen at zoom 1.
+- Tested with Herdr app 0.1.17 on macOS, on a 2x screen at zoom 1; the v1.5.0 scenes on a 1x screen at zoom 1.
 
 ## Done when
 
