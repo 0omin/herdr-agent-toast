@@ -11,9 +11,10 @@
 // be worn, and an item changes nothing but the creature's look. A golden quest
 // fights a golden mob, a combo as many mobs as its count (three at the most),
 // and a quest that brings a new form ends with the creature turning into it.
-// An agent that needs you is a boss: it stands on that card, and the agent's
-// next cleared quest fights it. A creature falls on its agent's GAME OVER card
-// and gets up on the next quest that agent clears.
+// An agent that needs you is a boss: it stands on that card, redder the longer
+// it waits, and retreats once the agent is answered; the agent's next cleared
+// quest fights it. A creature falls on its agent's GAME OVER card and gets up
+// on the next quest that agent clears.
 //
 // One mod, two jobs:
 // - The layout's "toast" mod. Herdr opens a copy for every notification with
@@ -33,7 +34,8 @@
 //   that key, let go, and press P or E. `party` and `gear` open them directly.
 // - `preview` shows a card of a creature at its last form, a different agent
 //   and the next scene each time: a dropped item, a golden mob, a combo, a new
-//   form, a boss, a beaten boss, a fall, a rise. It earns nothing.
+//   form, a boss, a boss that has waited and retreats, a beaten boss, a fall,
+//   a rise. It earns nothing.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -87,6 +89,9 @@ const DROP_ODDS = 0.05;
 // What an agent carries to its next cleared quest: a boss to fight (it needed
 // you) and a fall to get up from (it sent an error). { Claude: { boss: true, down: true } }.
 const PENDING_KEY = "toast-chroma.pending";
+// When the status of each open agent last changed, by terminal address:
+// { t1a: { status: "blocked", at: 1796869393856 } }.
+const SINCE_KEY = "toast-chroma.since";
 const PARTY_MAX = 6;
 
 // A skill on a card: DOTS dots wait at the creature for WAIT_MS, fly for
@@ -114,6 +119,13 @@ const BEATS = [60, 760, 1200, 1260, 1900, 2300];
 // A boss on the card of an agent that needs you is not hit: it comes in,
 // stands, fades, and the text is back. The ms of each.
 const INTRO = [60, 1100, 1300];
+// After that a small boss stays over the creature. Its color, shade and light
+// go RAGE of the way to RED over RAGE_MS of waiting, and once its agent is
+// answered it slides away and fades in RETREAT_MS.
+const RED = [255, 77, 90];
+const RAGE = 0.6;
+const RAGE_MS = 600000;
+const RETREAT_MS = 400;
 // A quest that brings a new form: after the fight the old form blinks under
 // EVO_DOTS bright dots, the new form shows as the dots fly out, and the text
 // is back. The ms of each after the fight.
@@ -150,6 +162,7 @@ const LABEL = {
   evolved: "EVOLVED!",
   golden: "GOLDEN QUEST!",
   defeated: "BOSS DEFEATED!",
+  retreated: "BOSS FLED!",
   error: "GAME OVER",
   warning: "DANGER AHEAD",
   info: "NEW MESSAGE",
@@ -326,6 +339,21 @@ const nameOf = (a) => {
 const mix = (hex, to, t) =>
   `#${[1, 3, 5].map((k, i) => Math.round(parseInt(hex.slice(k, k + 2), 16) * (1 - t) + to[i] * t).toString(16).padStart(2, "0")).join("")}`;
 
+// A time in the three letters a mark has room for: nothing under a minute,
+// then "4m", "3h", "2d".
+const agoOf = (ms) => (ms < 60000 ? "" : ms < 3600000 ? `${Math.floor(ms / 60000)}m` : ms < 86400000 ? `${Math.floor(ms / 3600000)}h` : `${Math.floor(ms / 86400000)}d`);
+
+// Whether the boss of card `n` has retreated: its agent is open and no longer
+// waits for you. Not in the card's first FRESH_MS, in case the card is drawn
+// before the status shows. A card of `preview` says when itself (`away`).
+const retreatedOf = (n, now) => {
+  if (n.kind !== "needs") return false;
+  if (n.sample) return now >= n.away;
+  const term = n.action?.args?.terminal;
+  const a = term ? agents().find((x) => x.address === term) : null;
+  return Boolean(a) && a.status !== "blocked" && now - Number(n.at) > FRESH_MS;
+};
+
 // One form cut out of its creature's sheet: a window of the form's size over
 // the whole sheet, moved so the form shows. `sq` is the px of one square.
 const figure = (c, [x, y, w, h], sq) =>
@@ -486,9 +514,10 @@ export default class ToastChroma extends View {
     // `pick`: numbers on the cards, and the keyboard picks one. The menu uses
     // the same focus handle.
     this.picker = createPicker(cx, () => this.cards(), (n) => this.open(n));
-    // Once a second: drop the previews that expired, and draw again when an agent's status
-    // changed or the menu, the party or the gear lost the keyboard (a click
-    // elsewhere closes it, so the cards are back).
+    // Once a second: drop the previews that expired, note when an agent's
+    // status changed, and draw again when a status, a boss's wait or its
+    // retreat changed, or the menu, the party or the gear lost the keyboard (a
+    // click elsewhere closes it, so the cards are back).
     cx.timer.every(1000, (cx) => {
       const now = Date.now();
       let stale = false;
@@ -497,9 +526,28 @@ export default class ToastChroma extends View {
         this.samples = live;
         stale = true;
       }
-      const ids = new Set(this.cards().map((n) => n.id));
+      const cards = this.cards();
+      const ids = new Set(cards.map((n) => n.id));
       for (const id of this.fx.keys()) if (!ids.has(id)) this.fx.delete(id);
-      const seen = this.showLane ? agents().map((a) => `${a.address}:${a.status}`).join(" ") : "";
+      // Written only when a status changed or an agent closed.
+      const list = agents();
+      const since = objOf(shared(SINCE_KEY));
+      let moved = false;
+      for (const a of list) {
+        if (since[a.address]?.status === a.status) continue;
+        since[a.address] = { status: a.status, at: now };
+        moved = true;
+      }
+      for (const address of Object.keys(since)) {
+        if (list.some((a) => a.address === address)) continue;
+        delete since[address];
+        moved = true;
+      }
+      if (moved) setShared(SINCE_KEY, since);
+      const seen = [
+        ...(this.showLane ? list.map((a) => `${a.address}:${a.status}:${a.status === "blocked" ? agoOf(now - Number(since[a.address].at)) : ""}`) : []),
+        ...cards.filter((n) => n.kind === "needs").map((n) => `${n.id}:${retreatedOf(n, now)}:${agoOf(now - Number(n.at))}`),
+      ].join(" ");
       if (seen !== this.seen) {
         this.seen = seen;
         stale = true;
@@ -600,8 +648,9 @@ export default class ToastChroma extends View {
 
   // `preview`: a card of the next agent at its last form, and the next scene:
   // a cleared quest whose mob drops the item the creature wears, a golden
-  // one, a combo, one that brings the last form, a boss, a quest that fights
-  // it, a fall, and a quest the creature gets up on.
+  // one, a combo, one that brings the last form, a boss, a boss that has
+  // waited 12 minutes and retreats 4 s later, a quest that fights it, a fall,
+  // and a quest the creature gets up on.
   preview() {
     const names = Object.keys(CREATURES);
     const name = names[this.turn % names.length];
@@ -620,6 +669,7 @@ export default class ToastChroma extends View {
       { ...quest, combo: MOB_MAX, gain: XP_PER_CLEAR + (MOB_MAX - 1) * COMBO_BONUS },
       { ...quest, step: "evolved", was: last - 1, xp: (firstLevel(last) - 1) * XP_PER_LEVEL },
       { kind: "needs", title: `${name} needs you` },
+      { kind: "needs", title: `${name} needs you`, at: now - 720000, away: now + 4000 },
       { ...quest, boss: true },
       { kind: "error", title: name },
       { ...quest, rose: true },
@@ -898,9 +948,47 @@ export default class ToastChroma extends View {
       .children(Array.from({ length: SEGMENTS }, (_, i) => div().h(5).flex_1().bg(i < lit ? tone : t.selection)));
   }
 
+  // The small boss over the creature of an agent that needs you, 1 px a
+  // square, and next to it how long the card has waited. Hidden while the big
+  // one makes its entrance; once it has retreated (`away`) it is gone, and so
+  // is the time.
+  threat(t, n, away, beat, sq) {
+    const waited = Date.now() - Number(n.at);
+    const tones = { ...MOB_TONES, ...BOSS.tones };
+    for (const k of ["m", "n", "l"]) tones[k] = mix(tones[k], RED, Math.min(1, waited / RAGE_MS) * RAGE);
+    const w = BOSS.px[0].length * sq;
+    const time = away ? "" : agoOf(waited);
+    const leave = { duration: RETREAT_MS, easing: "ease-in" };
+    return h_flex()
+      .flex_none()
+      .gap(3)
+      .items_center()
+      .child(
+        div()
+          .relative()
+          .flex_none()
+          .w(w)
+          .h(BOSS.px.length * sq)
+          .child(
+            div()
+              .id(`toast-chroma-warden-${n.id}`)
+              .absolute()
+              .top(0)
+              .left(away ? w : 0)
+              .opacity(away || beat < FIGHT.over ? 0 : 1)
+              .transition("left", leave)
+              .transition("opacity", leave)
+              .child(blocks(BOSS.px, tones, sq)),
+          ),
+      )
+      .when(Boolean(time), (el) => el.child(div().flex_none().text_size(10).font_bold().text_color(t.blocked ?? t.accent).child(time)));
+  }
+
   card(t, n, i, sq) {
     const kind = KIND[n.kind] ?? KIND.info;
-    const tone = t[kind.tone] ?? t.accent;
+    // A boss that has retreated: its card stays, quiet, until it is clicked.
+    const away = retreatedOf(n, Date.now());
+    const tone = away ? t.muted : (t[kind.tone] ?? t.accent);
     const edge = n.color ?? t.accent;
     // A card of an agent shows its creature; any other card a glyph.
     const c = n.name ? creatureOf(n.name) : null;
@@ -912,11 +1000,11 @@ export default class ToastChroma extends View {
     const room = form ? [Math.max(form.box[2], old?.box[2] ?? 0), Math.max(form.box[3], old?.box[3] ?? 0)] : null;
     const done = n.kind === "done" && Boolean(c);
     const combo = Number(n.combo) || 0;
-    const heading = `${LABEL[n.step === "evolved" ? "evolved" : n.golden ? "golden" : n.boss ? "defeated" : n.step || n.kind] ?? LABEL.info}${combo > 1 ? ` x${combo}` : ""}`;
+    const heading = `${LABEL[away ? "retreated" : n.step === "evolved" ? "evolved" : n.golden ? "golden" : n.boss ? "defeated" : n.step || n.kind] ?? LABEL.info}${combo > 1 ? ` x${combo}` : ""}`;
     const note = done ? `+${Number(n.gain) || XP_PER_CLEAR} XP` : n.kind === "needs" && n.action?.name ? LABEL.open : "";
     const glyph = (size) => {
       const g = div().flex_none().text_size(size).font_bold().text_color(tone);
-      return kind.glyph.length > 1 ? g.frames(kind.glyph, kind.ms) : g.child(kind.glyph[0]);
+      return kind.glyph.length > 1 && !away ? g.frames(kind.glyph, kind.ms) : g.child(kind.glyph[0]);
     };
     const bar = this.bar(t, done ? Math.floor(rank.part * SEGMENTS) : SEGMENTS, tone);
     const lead = c ? this.actor(n, c, form, old, room, sq, n.wear ?? wornOf(n.name, rank)) : glyph(20).w(24).text_center();
@@ -943,8 +1031,17 @@ export default class ToastChroma extends View {
       })
       // While picking: the number that opens this card.
       .when(this.picker.on && i < 9, (el) => el.child(div().flex_none().px(5).bg(edge).text_size(13).font_bold().text_color(t.background).child(String(i + 1))))
-      // An agent that needs you shakes.
-      .child(n.kind === "needs" ? div().relative().flex_none().child(lead).loop("left", SHAKE) : lead)
+      // An agent that needs you stands under its boss and shakes until it is answered.
+      .child(
+        n.kind === "needs"
+          ? v_flex()
+              .flex_none()
+              .items_start()
+              .gap(2)
+              .child(this.threat(t, n, away, beat, sq))
+              .child(away ? lead : div().relative().flex_none().child(lead).loop("left", SHAKE))
+          : lead,
+      )
       .child(
         v_flex()
           .relative()
@@ -1021,6 +1118,7 @@ export default class ToastChroma extends View {
   // first, as many as fit. A click goes to the agent.
   lane(t, sq) {
     const all = objOf(shared(XP_KEY));
+    const since = objOf(shared(SINCE_KEY));
     const list = [...agents()].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.seq - a.seq);
     const shown = [];
     let room = this.width - 14;
@@ -1046,6 +1144,10 @@ export default class ToastChroma extends View {
       .children(
         shown.map(({ a, c, form }) => {
           const mark = MARK[a.status] ?? MARK.idle;
+          // One that needs you: its mark takes turns with how long it has waited.
+          const s = since[a.address];
+          const waited = a.status === "blocked" && s?.status === "blocked" ? agoOf(Date.now() - Number(s.at)) : "";
+          const frames = waited ? [...mark.frames, ...mark.frames, waited, waited, waited, waited] : mark.frames;
           const sign = div().h(12).whitespace_nowrap().text_size(10).font_bold().text_color(t[a.status] ?? t.muted);
           const pic = figure(c, form.small, sq);
           const moved =
@@ -1064,7 +1166,7 @@ export default class ToastChroma extends View {
             .items_center()
             .cursor_pointer()
             .on_click(() => run("agent.focus", { terminal: a.address }))
-            .child(mark.frames.length > 1 ? sign.frames(mark.frames, mark.ms) : sign.child(mark.frames[0]))
+            .child(frames.length > 1 ? sign.frames(frames, mark.ms) : sign.child(frames[0]))
             .child(moved);
         }),
       );
