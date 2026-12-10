@@ -7,6 +7,17 @@ Each mod's `main.js` starts with the version it was released in.
 - MINOR: something new (an example, an agent, a kind of notification).
 - PATCH: fixes (bugs, colors, words, docs).
 
+## v1.6.0
+
+- In `toast-chroma` a boss waits with you and leaves when you answer.
+  - A small boss stays over the creature on its card, next to the time the card has waited (`4m`, `3h`, `2d`), and reddens over ten minutes.
+  - Once its agent is answered the boss retreats: the card says `BOSS FLED!`, goes quiet and stays until it is clicked.
+    The agent's next cleared quest still fights the boss.
+  - In the lane the `!` of an agent that needs you takes turns with the time it has waited.
+- `preview` shows the retreat too, nine scenes in all.
+- When the status of each open agent last changed is kept in a new key, `toast-chroma.since`.
+- Nothing in your setup needs to change.
+
 ## v1.5.0
 
 - `toast-chroma` gains five scenes on its cards.
