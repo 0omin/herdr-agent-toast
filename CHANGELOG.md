@@ -7,6 +7,19 @@ Each mod's `main.js` starts with the version it was released in.
 - MINOR: something new (an example, an agent, a kind of notification).
 - PATCH: fixes (bugs, colors, words, docs).
 
+## v1.7.0
+
+- In `toast-chroma` the time an agent works on a quest sets the quest's tier.
+  - A cleared quest is worth 50 XP after less than 2 minutes of work, 100 XP from 2 minutes, 150 XP from 10 and 250 XP from 30.
+    Combos and golden quests add to that as before.
+  - From the second tier on the mob of the fight has the tier's color: blue, magenta, orange.
+  - In the lane the time an agent has worked (`12m`) stands over it in the place of the working dots, from the first minute.
+  - Pointing at a creature in the lane shows a label: the agent, its tab and what it does, for one at work or one that needs you how long, and for one at work the mob of its quest.
+  - In the lane agents at work now stand before the ones that are done, and the mark over a creature stands 3 px above it.
+- `preview` shows a mob of a higher tier too, ten scenes in all.
+- `toast-chroma.since` also keeps the time each agent has worked on its quest and the mob of that quest.
+- Nothing in your setup needs to change.
+
 ## v1.6.0
 
 - In `toast-chroma` a boss waits with you and leaves when you answer.

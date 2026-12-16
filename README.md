@@ -19,7 +19,7 @@ They differ in how they look and behave.
 
 ## Install
 
-With Herdr running (app 0.1.15 or newer; `toast-chroma` was tested with 0.1.17 only), on macOS (Linux should work but is untested):
+With Herdr running (app 0.1.15 or newer; `toast-chroma` was tested with 0.1.17 and 0.1.18 only), on macOS (Linux should work but is untested):
 
 ```
 curl -fsSL https://raw.githubusercontent.com/0omin/herdr-agent-toast/main/install.sh | sh -s toast-agent
@@ -59,7 +59,7 @@ The agents and their colors are the `AGENTS` table in `core.js`.
 
 One version for the whole repo.
 See [CHANGELOG.md](CHANGELOG.md).
-Tested with Herdr app 0.1.16 on macOS (v1.0.0 and earlier: 0.1.15; `toast-chroma`: 0.1.17).
+Tested with Herdr app 0.1.16 on macOS (v1.0.0 and earlier: 0.1.15; `toast-chroma`: 0.1.17 and 0.1.18).
 
 ## License
 
