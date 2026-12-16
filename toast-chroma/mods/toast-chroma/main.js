@@ -14,7 +14,9 @@
 // An agent that needs you is a boss: it stands on that card, redder the longer
 // it waits, and retreats once the agent is answered; the agent's next cleared
 // quest fights it. A creature falls on its agent's GAME OVER card and gets up
-// on the next quest that agent clears.
+// on the next quest that agent clears. The longer an agent works on a quest
+// the higher the tier of the quest's mob: another color, and more XP when the
+// quest is cleared. The lane shows that time over the agent while it works.
 //
 // One mod, two jobs:
 // - The layout's "toast" mod. Herdr opens a copy for every notification with
@@ -35,7 +37,7 @@
 // - `preview` shows a card of a creature at its last form, a different agent
 //   and the next scene each time: a dropped item, a golden mob, a combo, a new
 //   form, a boss, a boss that has waited and retreats, a beaten boss, a fall,
-//   a rise. It earns nothing.
+//   a rise, a mob of a higher tier. It earns nothing.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -59,9 +61,9 @@ const ART = "mods/toast-chroma/";
 const FALLBACK = "Grok";
 
 // XP is kept per agent in shared state, so it survives restarts:
-// { Claude: 1250, Codex: 300 }. Every cleared quest is worth XP_PER_CLEAR and
-// XP_PER_LEVEL makes a level. A form has LEVELS_PER_FORM levels, and the count
-// stops at LAST_LEVEL.
+// { Claude: 1250, Codex: 300 }. A cleared quest is worth XP_PER_CLEAR, or more
+// by its tier (TIERS), and XP_PER_LEVEL makes a level. A form has
+// LEVELS_PER_FORM levels, and the count stops at LAST_LEVEL.
 const XP_KEY = "toast-chroma.xp";
 const XP_PER_CLEAR = 50;
 const XP_PER_LEVEL = 500;
@@ -89,8 +91,10 @@ const DROP_ODDS = 0.05;
 // What an agent carries to its next cleared quest: a boss to fight (it needed
 // you) and a fall to get up from (it sent an error). { Claude: { boss: true, down: true } }.
 const PENDING_KEY = "toast-chroma.pending";
-// When the status of each open agent last changed, by terminal address:
-// { t1a: { status: "blocked", at: 1796869393856 } }.
+// The status of each open agent and when it last changed, by terminal address,
+// with its quest: the ms it had worked on it before `at` (`worked`) and the
+// mob it fights (`mob`).
+// { t1a: { status: "working", at: 1796869393856, worked: 95000, mob: 1 } }.
 const SINCE_KEY = "toast-chroma.since";
 const PARTY_MAX = 6;
 
@@ -184,14 +188,15 @@ const KIND = {
   info: { glyph: ["✦", "✧"], ms: 300, tone: "accent" },
 };
 
-// The mark over a creature in the lane, by agent status; the order they stand in.
+// The mark over a creature in the lane, by agent status, and the word for it
+// in the creature's label; the order they stand in.
 const MARK = {
-  blocked: { frames: ["!", " "], ms: 400 },
-  done: { frames: ["★"] },
-  working: { frames: [".", "..", "..."], ms: 300 },
-  idle: { frames: ["z", "zZ", "zZz"], ms: 700 },
+  blocked: { frames: ["!", " "], ms: 400, word: "needs you" },
+  done: { frames: ["★"], word: "done" },
+  working: { frames: [".", "..", "..."], ms: 300, word: "working" },
+  idle: { frames: ["z", "zZ", "zZz"], ms: 700, word: "idle" },
 };
-const ORDER = { blocked: 0, done: 1, working: 2, idle: 3 };
+const ORDER = { blocked: 0, working: 1, done: 2, idle: 3 };
 
 // The four item shapes, mirrored like the creatures. "#" is the dark rim, "+"
 // the item's color, "*" its shine.
@@ -262,6 +267,15 @@ const MOBS = [
 
 // A golden quest's mob: its color, shade and light in gold.
 const GOLD = { m: "#F2C94C", n: "#B8860B", l: "#FFF3B0" };
+// The tier of a quest's mob, by how long its agent worked on it (`from`, in
+// ms): the XP the quest is worth, and from the second tier on the mob's
+// color, shade and light.
+const TIERS = [
+  { from: 0, xp: XP_PER_CLEAR },
+  { from: 120000, xp: 100, tones: { m: "#4DA6FF", n: "#2A6CB8", l: "#BFE1FF" } },
+  { from: 600000, xp: 150, tones: { m: "#E667E0", n: "#9A3A99", l: "#F8C8F5" } },
+  { from: 1800000, xp: 250, tones: { m: "#FF7A2E", n: "#B84A12", l: "#FFD3A8" } },
+];
 // The boss: it stands on the card of an agent that needs you, and that agent's
 // next cleared quest fights it. h and H are its horns, r the red of its eyes.
 const BOSS = {
@@ -342,6 +356,25 @@ const mix = (hex, to, t) =>
 // A time in the three letters a mark has room for: nothing under a minute,
 // then "4m", "3h", "2d".
 const agoOf = (ms) => (ms < 60000 ? "" : ms < 3600000 ? `${Math.floor(ms / 60000)}m` : ms < 86400000 ? `${Math.floor(ms / 3600000)}h` : `${Math.floor(ms / 86400000)}d`);
+
+const anyMob = () => Math.floor(Math.random() * MOBS.length);
+// How long the agent of entry `s` of SINCE_KEY has worked on its quest, in ms.
+const workedOf = (s, now) => (Number(s?.worked) || 0) + (s?.status === "working" ? Math.max(0, now - Number(s.at)) : 0);
+// The tier of that much work, as an index of TIERS.
+const tierOf = (ms) => TIERS.reduce((k, tier, i) => (ms >= tier.from ? i : k), 0);
+// The entry of an agent whose status turned to `status`, after its entry
+// `prev`. Work that starts is a new quest with a new mob, unless it goes on
+// after a question (`blocked`): then the time and the mob carry on. A question
+// or an end right after `idle` or `done` is a new quest too: its work was
+// shorter than the time between two looks. A status that turns to `idle` with
+// no `done` seen before it is taken as a quest that ended while you watched:
+// Herdr posts no "finished" for it, so its time is dropped and does not pay
+// for a later quest.
+const turnOf = (prev, status, now) => {
+  const fresh = prev?.status !== "blocked" && (status === "working" || (status !== "idle" && prev?.status !== "working"));
+  const watched = status === "idle" && prev?.status !== "done";
+  return { status, at: now, worked: fresh || watched ? 0 : workedOf(prev, now), mob: fresh ? anyMob() : (prev?.mob ?? anyMob()) };
+};
 
 // Whether the boss of card `n` has retreated: its agent is open and no longer
 // waits for you. Not in the card's first FRESH_MS, in case the card is drawn
@@ -453,7 +486,14 @@ export default class ToastChroma extends View {
         const last = combos[card.name];
         const combo = last && now - Number(last.at) <= COMBO_MS ? (Number(last.count) || 1) + 1 : 1;
         const golden = Math.random() < 1 / GOLDEN_ODDS;
-        const gain = (XP_PER_CLEAR + Math.min((combo - 1) * COMBO_BONUS, COMBO_MAX)) * (golden ? GOLDEN_TIMES : 1);
+        // How long the agent worked on the quest makes its tier, and the tier
+        // its XP. That work is paid now: the next quest counts from here.
+        const term = card.action?.args?.terminal;
+        const since = objOf(shared(SINCE_KEY));
+        const s = term ? since[term] : null;
+        const tier = s ? tierOf(workedOf(s, now)) : 0;
+        if (s) setShared(SINCE_KEY, { ...since, [term]: { ...s, at: s.status === "working" ? now : s.at, worked: 0 } });
+        const gain = (TIERS[tier].xp + Math.min((combo - 1) * COMBO_BONUS, COMBO_MAX)) * (golden ? GOLDEN_TIMES : 1);
         const before = rankOf(xpOf(all[card.name]));
         const xp = xpOf(all[card.name]) + gain;
         const after = rankOf(xp);
@@ -476,16 +516,17 @@ export default class ToastChroma extends View {
           delete pending[card.name];
           setShared(PENDING_KEY, pending);
         }
-        earned = { xp, gain, combo, golden, step, skill, loot, mob: Math.floor(Math.random() * MOBS.length), was: before.stage, boss: Boolean(mine.boss), rose: Boolean(mine.down) };
+        earned = { xp, gain, combo, golden, step, skill, loot, mob: s?.mob ?? anyMob(), tier, was: before.stage, boss: Boolean(mine.boss), rose: Boolean(mine.down) };
       } else if (card.name && (card.kind === "needs" || card.kind === "error")) {
         // An agent that needs you leaves a boss for its next cleared quest, an error a fall.
         const key = card.kind === "needs" ? "boss" : "down";
         if (!mine[key]) setShared(PENDING_KEY, { ...pending, [card.name]: { ...mine, [key]: true } });
       }
       // A cleared quest keeps the XP total of the moment it arrived, what it
-      // gained, the skill it plays, the mob it fights, the item that dropped,
-      // the form it had before (`was`), and whether it fights a boss and gets
-      // up from a fall. No end time: a card stays until it is clicked.
+      // gained, the skill it plays, the mob it fights and its tier, the item
+      // that dropped, the form it had before (`was`), and whether it fights a
+      // boss and gets up from a fall. No end time: a card stays until it is
+      // clicked.
       queue.push({ ...card, ...earned, at: now, until: 0 });
       closeOverlay(p.overlay);
       return;
@@ -515,9 +556,10 @@ export default class ToastChroma extends View {
     // the same focus handle.
     this.picker = createPicker(cx, () => this.cards(), (n) => this.open(n));
     // Once a second: drop the previews that expired, note when an agent's
-    // status changed, and draw again when a status, a boss's wait or its
-    // retreat changed, or the menu, the party or the gear lost the keyboard (a
-    // click elsewhere closes it, so the cards are back).
+    // status changed, and draw again when the lane or a boss has something
+    // new to show (a status, a time, a retreat), or the menu, the party or the
+    // gear lost the keyboard (a click elsewhere closes it, so the cards are
+    // back).
     cx.timer.every(1000, (cx) => {
       const now = Date.now();
       let stale = false;
@@ -535,7 +577,7 @@ export default class ToastChroma extends View {
       let moved = false;
       for (const a of list) {
         if (since[a.address]?.status === a.status) continue;
-        since[a.address] = { status: a.status, at: now };
+        since[a.address] = turnOf(since[a.address], a.status, now);
         moved = true;
       }
       for (const address of Object.keys(since)) {
@@ -544,8 +586,14 @@ export default class ToastChroma extends View {
         moved = true;
       }
       if (moved) setShared(SINCE_KEY, since);
+      // What the lane tells of an agent besides its status.
+      const told = (a) => {
+        const s = since[a.address];
+        if (a.status === "blocked") return agoOf(now - Number(s.at));
+        return a.status === "working" ? agoOf(workedOf(s, now)) : "";
+      };
       const seen = [
-        ...(this.showLane ? list.map((a) => `${a.address}:${a.status}:${a.status === "blocked" ? agoOf(now - Number(since[a.address].at)) : ""}`) : []),
+        ...(this.showLane ? list.map((a) => `${a.address}:${a.status}:${told(a)}`) : []),
         ...cards.filter((n) => n.kind === "needs").map((n) => `${n.id}:${retreatedOf(n, now)}:${agoOf(now - Number(n.at))}`),
       ].join(" ");
       if (seen !== this.seen) {
@@ -650,7 +698,8 @@ export default class ToastChroma extends View {
   // a cleared quest whose mob drops the item the creature wears, a golden
   // one, a combo, one that brings the last form, a boss, a boss that has
   // waited 12 minutes and retreats 4 s later, a quest that fights it, a fall,
-  // and a quest the creature gets up on.
+  // a quest the creature gets up on, and a quest whose mob has a higher tier
+  // (the next of them each round).
   preview() {
     const names = Object.keys(CREATURES);
     const name = names[this.turn % names.length];
@@ -662,6 +711,7 @@ export default class ToastChroma extends View {
     const wear = c.items[this.turn % c.items.length].id;
     const now = Date.now();
     const last = c.forms.length - 1;
+    const tier = 1 + (turn % (TIERS.length - 1));
     const quest = { kind: "done", title: `${name} finished`, gain: XP_PER_CLEAR, combo: 1, step: "", skill: { ...c.skills[k], fresh: false }, mob };
     const scenes = [
       { ...quest, loot: wear },
@@ -673,6 +723,7 @@ export default class ToastChroma extends View {
       { ...quest, boss: true },
       { kind: "error", title: name },
       { ...quest, rose: true },
+      { ...quest, tier, gain: TIERS[tier].xp },
     ];
     const card = {
       id: `sample-${now}`,
@@ -735,7 +786,8 @@ export default class ToastChroma extends View {
   // `mh` and `pitch` from the one before, the first `rest` from the left,
   // their feet at `ground`: the line the creature stands on (the stage is
   // centered on the creature), or `drop` under it when the boss is too tall
-  // for that. The boss comes alone, a golden quest's mob in gold.
+  // for that. The boss comes alone, a mob in the color of its tier, a golden
+  // quest's mob in gold.
   stageOf(n, [w, h], sq) {
     const boss = Boolean(n.boss) || n.kind === "needs";
     const mob = boss ? BOSS : MOBS[(Number(n.mob) || 0) % MOBS.length];
@@ -750,7 +802,7 @@ export default class ToastChroma extends View {
     const line = (H + h * sq) / 2;
     // The boss and its HP bar (7 squares) stay on the stage.
     const ground = boss ? Math.max(line, mh + 7 * sq) : line;
-    const tones = { ...MOB_TONES, ...mob.tones, ...(n.golden ? GOLD : {}) };
+    const tones = { ...MOB_TONES, ...mob.tones, ...(boss ? {} : TIERS[Number(n.tier) || 0]?.tones), ...(n.golden ? GOLD : {}) };
     return { mob, tones, px, wide, mw, mh, pitch, count, H, ground, drop: ground - line, rest: Math.max(0, wide - (count - 1) * pitch - mw - 2 * sq) };
   }
 
@@ -1115,10 +1167,12 @@ export default class ToastChroma extends View {
   }
 
   // A small creature for every agent that is open, the ones that need you
-  // first, as many as fit. A click goes to the agent.
+  // first, as many as fit. A click goes to the agent, and its label says who
+  // it is, its tab, what it does and for how long, and the mob of its quest.
   lane(t, sq) {
     const all = objOf(shared(XP_KEY));
     const since = objOf(shared(SINCE_KEY));
+    const now = Date.now();
     const list = [...agents()].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.seq - a.seq);
     const shown = [];
     let room = this.width - 14;
@@ -1126,9 +1180,11 @@ export default class ToastChroma extends View {
       const name = nameOf(a);
       const c = creatureOf(name);
       const form = c.forms[rankOf(xpOf(all[name])).stage];
+      // Its entry, once the timer has noted the status it has now.
+      const s = since[a.address]?.status === a.status ? since[a.address] : null;
       if (form.small[2] * sq > room) break;
       room -= form.small[2] * sq + 8;
-      shown.push({ a, c, form });
+      shown.push({ a, name, c, form, s });
     }
     if (shown.length === 0) return null;
     return h_flex()
@@ -1142,13 +1198,16 @@ export default class ToastChroma extends View {
       .border_1()
       .border_color(t.selection)
       .children(
-        shown.map(({ a, c, form }) => {
+        shown.map(({ a, name, c, form, s }) => {
           const mark = MARK[a.status] ?? MARK.idle;
-          // One that needs you: its mark takes turns with how long it has waited.
-          const s = since[a.address];
-          const waited = a.status === "blocked" && s?.status === "blocked" ? agoOf(Date.now() - Number(s.at)) : "";
-          const frames = waited ? [...mark.frames, ...mark.frames, waited, waited, waited, waited] : mark.frames;
+          // One that needs you: its mark takes turns with how long it has
+          // waited. One at work: how long it has worked stands in the place of
+          // its mark.
+          const time = !s ? "" : a.status === "blocked" ? agoOf(now - Number(s.at)) : a.status === "working" ? agoOf(workedOf(s, now)) : "";
+          const frames = !time ? mark.frames : a.status === "working" ? [time] : [...mark.frames, ...mark.frames, time, time, time, time];
           const sign = div().h(12).whitespace_nowrap().text_size(10).font_bold().text_color(t[a.status] ?? t.muted);
+          const mob = s && a.status === "working" ? MOBS[(Number(s.mob) || 0) % MOBS.length] : null;
+          const label = [name, a.tab_name, [mark.word, time].filter(Boolean).join(" "), mob?.name].filter(Boolean).join(" · ");
           const pic = figure(c, form.small, sq);
           const moved =
             a.status === "working"
@@ -1163,8 +1222,10 @@ export default class ToastChroma extends View {
             .id(`toast-chroma-lane-${a.address}`)
             .flex_none()
             .w(form.small[2] * sq)
+            .gap(3)
             .items_center()
             .cursor_pointer()
+            .tooltip(label)
             .on_click(() => run("agent.focus", { terminal: a.address }))
             .child(frames.length > 1 ? sign.frames(frames, mark.ms) : sign.child(frames[0]))
             .child(moved);

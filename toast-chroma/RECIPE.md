@@ -5,7 +5,8 @@ Notifications show as game cards with the creature of the agent that sent them: 
 A creature has ten forms, three skills that play on the card as an animation, and two items to wear, which drop from the mobs it fights.
 An agent that needs you is a boss: it reddens the longer it waits, retreats once the agent is answered, and is beaten by the agent's next finished task.
 An error makes the creature fall until that agent's next finished task.
-Under the cards a lane shows a small creature for every agent that is open.
+Under the cards a lane shows a small creature for every agent that is open, and over one at work the time it has worked.
+The longer the work takes, the higher the tier of the quest's mob: another color, and more XP when the quest is cleared.
 
 ![Chroma Toast](preview.png)
 
@@ -31,7 +32,7 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   - Line three, 11 px, `muted`: on an agent's card the level and the name of the form, `LV 12 Wedge Horn`.
   - A bar of 10 segments, 5 px high, 2 px apart.
     Lit segments are in the kind color, the rest in `selection`.
-    After the bar, in 10 px `muted`: `+50 XP` on a cleared quest (`+60 XP` in a x2 combo), `click to open` on a boss card that has an action.
+    After the bar, in 10 px `muted`: `+50 XP` on a cleared quest (`+60 XP` in a x2 combo, `+150 XP` after 10 minutes of work), `click to open` on a boss card that has an action.
     On a `LEVEL UP!` or `EVOLVED!` card the bar blinks (`.loop("opacity", { from: 0.3, to: 1, period: 500 })`).
   - On a cleared quest of a creature that has a skill: a last line in the agent color, 11 px bold, `✦ Wedge Charge`.
     On the card that opened the skill it says `NEW SKILL · Wedge Charge`.
@@ -46,9 +47,20 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   | warning | `DANGER AHEAD` | `▲`/`△` | `ansi3` | all lit |
   | notice | `NEW MESSAGE` | `✦`/`✧` | `accent` | all lit |
 
-- XP: every cleared quest adds 50 XP to the agent that sent it.
+- XP: a cleared quest adds XP to the agent that sent it, by the tier of the time the agent worked on it.
+
+  | Tier | Worked | XP | Mob color |
+  |---|---|---|---|
+  | 1 | under 2 minutes | 50 | its own |
+  | 2 | 2 to 10 minutes | 100 | blue `#4DA6FF` |
+  | 3 | 10 to 30 minutes | 150 | magenta `#E667E0` |
+  | 4 | 30 minutes and on | 250 | orange `#FF7A2E` |
+
+  - The time counts while the agent's status is `working`.
+    Work that goes on after a question you answered is the same quest: its time is added, the wait is not.
+  - A cleared quest whose notification names no terminal is worth 50 XP.
   - Combo: a quest cleared by the same agent within 2 minutes of its last one is a combo.
-    Each step adds 10 XP, up to 50 (x2 is 60 XP, x6 and on are 100 XP).
+    Each step adds 10 XP, up to 50 (on a 50 XP quest x2 is 60 XP, x6 and on are 100 XP).
   - Golden: 1 cleared quest in 50 is golden and worth 3 times its XP.
 - Forms and levels: a creature has 10 forms of 5 levels each, LV 1 to LV 50.
   500 XP make a level, so a form is 2,500 XP long; LV 50 starts at 24,500 XP and the count stops there.
@@ -70,11 +82,14 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   | `eruption` | seven rays that rise from the feet | 4 px up |
 
 - Fight: a cleared quest of an agent is a fight, played once on its card in the place of the text.
-  A mob (slime, bat or mushroom, picked at random, 2 px a square) slides in from the right in 180 ms under an HP bar of 30 by 4 px, standing on the creature's ground line.
+  A mob (slime, bat or mushroom, 2 px a square, picked at random when the work began) slides in from the right in 180 ms under an HP bar of 30 by 4 px, standing on the creature's ground line.
   At 760 ms it is hit: the bar empties in 300 ms and the mob blinks (a creature with no skill yet lunges 6 px at it).
   At 1,200 ms it is gone: four 4 px pieces in its color burst out and fade in 300 ms.
   At 2,300 ms the text is back (it fades in over 200 ms).
   On a card that plays a skill the mob is hit when the first dot lands, at 1,270 ms, and what follows is 510 ms later too (gone at 1,710 ms, text at 2,810 ms).
+  - Tier: a mob of the 2nd, 3rd or 4th tier is drawn in that tier's color, shade and light (blue `#4DA6FF`, `#2A6CB8`, `#BFE1FF`; magenta `#E667E0`, `#9A3A99`, `#F8C8F5`; orange `#FF7A2E`, `#B84A12`, `#FFD3A8`), and so are its pieces.
+    Its white, its black and a mushroom's stem keep their color.
+    A golden mob is gold whatever its tier, and a boss keeps its own color.
   - Golden: the mob of a golden quest is drawn in gold (`#F2C94C`, shade `#B8860B`, light `#FFF3B0`; its white, its black, a mushroom's stem and a boss's eyes and horns keep their color), and so are its pieces.
   - Combo: a x2 quest fights 2 mobs of the same kind and x3 and on fight 3, 4 squares apart.
     They come in, are hit and burst together, and the skill's dots go to them in turn.
@@ -117,11 +132,14 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   goose, oh-my-pi and any agent that is not in the table use Grok's `SILVERFANG`, under their own name.
 - The lane, under the cards: theme `background`, a 1 px `selection` border.
   One creature for every open agent, smaller than on a card and growing with its form (a first form is 14 px at the most on its long side, a last form 34 px), in the form of its XP.
-  Agents that need you stand first, then done, working and idle; in each group the one that changed last comes first.
+  Agents that need you stand first, then working, done and idle; in each group the one that changed last comes first.
   As many as fit in the card width; the rest are left out.
-  Over each, in 10 px bold in the status color: `!` blinking (needs you), `★` (done), `.` `..` `...` (working), `z` `zZ` `zZz` (idle).
+  Over each, 3 px above it, in 10 px bold in the status color: `!` blinking (needs you), `★` (done), `.` `..` `...` (working), `z` `zZ` `zZz` (idle).
   From the first minute an agent has needed you its `!` takes turns with the time it has waited (`4m`): two blinks, then the time for 1.6 s.
+  From the first minute an agent has worked on its quest that time (`12m`) stands in the place of its dots.
   A working creature bobs 1 px, one that needs you shakes 1 px, an idle one is at 55% opacity.
+  Point at a creature for half a second for its label: the agent, its tab and what it does (`Claude · docs · done`).
+  One at work or one that needs you also says for how long, from the first minute, and one at work the mob of its quest (`Claude · docs · working 12m · SLIME`).
 - The menu, the party and the gear take the cards' place while open; the lane stays.
   Each is a box as wide as a card: theme `background`, a 2 px `accent` frame, the title in 13 px extra bold and a line of key hints in 10 px `muted`.
   - Menu (`CHROMA`): two rows, `P` party and `E` gear.
@@ -153,9 +171,15 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   The agent's next cleared quest takes both marks with it, onto its card; until then they stay, with no time limit.
   Neither changes the XP.
   Herdr posts no "finished" for a task you were watching, so the boss may be beaten on a later quest than the one you answered.
-- When the status of each open agent last changed is kept by terminal address in `shared("toast-chroma.since")` (`{ "t1a": { "status": "blocked", "at": 1796869393856 } }`).
+- The status of each open agent is kept by terminal address in `shared("toast-chroma.since")`, with when it last changed, the ms the agent had worked on its quest before that, and the mob of the quest (`{ "t1a": { "status": "working", "at": 1796869393856, "worked": 95000, "mob": 1 } }`).
   The copy that draws writes it, once a second at the most and only when a status changed or an agent closed (its entry is dropped).
-  The lane's waited time is counted from it; a card's waited time is counted from when the card arrived.
+  A status that turns to `working` starts a new quest, at 0 with a new mob, unless it was `blocked`: then the quest goes on.
+  A status that turns from `idle` or `done` straight to `blocked` or `done` starts one too: its work was shorter than a second.
+  A status that turns to `idle` with no `done` seen before it is taken as work that ended while you watched: no "finished" comes for such work, so its time is set to 0.
+  While that copy does not run nothing is counted or seen: work that was `working` before such a gap and is `working` or `done` after it counts as one stretch, the gap included.
+  The copy that receives a cleared quest takes the tier and the mob from its terminal's entry and sets the time back to 0, so the same work is not paid twice.
+  With no entry (the block that draws is not in the layout) the quest is worth 50 XP and its mob is picked at random.
+  The lane's times are counted from it; a card's waited time is counted from when the card arrived.
 - The drop is rolled when the cleared quest arrives, like the XP, so an item is found even when its card is never drawn.
 - A cleared quest's card keeps the XP total of the moment it arrived, so an older card still shows the form and the level it had then.
   Any other card shows the agent as it is now.
@@ -178,7 +202,7 @@ The picture shows two cards of the `preview` command (creatures at their last fo
 - `herdr-app do toast-chroma.demo` posts three sample cards: Claude boss, Codex quest clear, Gemini game over.
   They stay like any other; click them away.
   They leave marks like any other too: Claude has a boss to beat and Gemini is fallen until each clears a quest.
-- `herdr-app do toast-chroma.preview` shows a card of a creature at its last form, wearing an item, for the next agent of the table each time, and the next of nine scenes: a cleared quest with a skill and the drop of the item, a golden quest, a x3 combo, a quest that reaches the last form, a boss card, a boss card that has waited 12 minutes and whose boss retreats after 4 s, a quest that beats the boss, a `GAME OVER` card, a quest on which the creature gets up.
+- `herdr-app do toast-chroma.preview` shows a card of a creature at its last form, wearing an item, for the next agent of the table each time, and the next of ten scenes: a cleared quest with a skill and the drop of the item, a golden quest, a x3 combo, a quest that reaches the last form, a boss card, a boss card that has waited 12 minutes and whose boss retreats after 4 s, a quest that beats the boss, a `GAME OVER` card, a quest on which the creature gets up, a quest whose mob has a higher tier (the next tier each round, with that tier's XP).
   It earns nothing, finds nothing, leaves no mark, is not put in the queue, and leaves after 10 s or on a click.
 - `herdr-app do toast-chroma.pick` numbers the cards (1 to 9) and takes the keyboard:
   a digit opens that card as a click would, `pick` again or Enter opens the top one; any other key gives the keyboard back to the pane it came from.
@@ -196,9 +220,9 @@ The picture shows two cards of the `preview` command (creatures at their last fo
 - It is used in two places in the person's layout:
   - Root: `"toast": "toast-chroma"`.
     Herdr opens a copy for every notification with props `{title, body, level, icon, action, timeout, overlay}`.
-    A copy with `overlay` and a string `title` adds a card to `shared("toast-chroma.queue")` (newest first, 3 kept, `until: 0` so it never expires), adds the XP for an agent's cleared quest, picks the skill the card plays and the mob it fights, rolls the drop, sets or takes the agent's marks, and closes itself with `closeOverlay`.
+    A copy with `overlay` and a string `title` adds a card to `shared("toast-chroma.queue")` (newest first, 3 kept, `until: 0` so it never expires), adds the XP for an agent's cleared quest by the tier of the time worked, picks the skill the card plays, takes the mob the agent fought, rolls the drop, sets or takes the agent's marks, and closes itself with `closeOverlay`.
   - A floating block on the node that holds the terminals: `{ "id": "toast-chroma", "content": { "mod": "toast-chroma" }, "edge": "top", "align": "end" }`.
-    That copy draws, once a second drops expired `preview` cards and notes when an agent's status changed, and waits on `nextCommand()` for `demo`, `pick`, `menu`, `party`, `gear` and `preview`.
+    That copy draws, once a second drops expired `preview` cards and notes when an agent's status changed and what its quest is, and waits on `nextCommand()` for `demo`, `pick`, `menu`, `party`, `gear` and `preview`.
 - A sheet is 2 pixels a square.
   Its first row holds the ten forms at card size, its second row at lane size, one empty square around each; `creatures.js` says where each sits (`box`, `small`, in squares).
 - Drawing a form: a box of the form's size with `overflow_hidden`, and in it the whole sheet as an `image()`, `absolute`, moved left and up by the form's place.
@@ -211,7 +235,7 @@ The picture shows two cards of the `preview` command (creatures at their last fo
   The fight moves the same way: six timers step it, and each mob, its HP bar, the pieces and the dropped item have an `id` and a `transition` on `left`, `top`, `width` or `opacity`.
   So do the boss's entrance, the new form, the fall and the rise: timers step them, and only `left`, `top` and `opacity` move.
   The small boss's retreat has no timer of its own: the once-a-second check draws again when its agent's status changed, and a `transition` on `left` and `opacity` moves it.
-  The time in the lane is `.frames()` over the mark and the time.
+  The waited time in the lane is `.frames()` over the mark and the time, and the label is `.tooltip()` on the creature's column.
 - The menu, the party and the gear share the picker's focus handle (`track_focus`, `on_key_down`).
 - `herdr` functions: `props`, `closeOverlay`, `shared`, `setShared`, `agents`, `focused`, `run`, `theme`, `fonts`, `settings`, `notify`, `nextCommand`.
 - No network, no `exec`, no files written; the only files read are the sheets.
@@ -232,7 +256,7 @@ The picture shows two cards of the `preview` command (creatures at their last fo
 - The menu takes the keyboard, like `pick`: while it shows, keys do not reach the terminal.
 - A floating block is cut off at the edges of the node it floats on; in a narrow node pass a `width` that fits.
 - Agent colors are fixed hex values; on a light theme the pale ones (Cursor, Antigravity, oh-my-pi) are faint.
-- Tested with Herdr app 0.1.17 on macOS, on a 2x screen at zoom 1; the v1.5.0 scenes on a 1x screen at zoom 1.
+- Tested with Herdr app 0.1.17 and 0.1.18 on macOS, on a 2x screen at zoom 1; the v1.5.0 scenes on a 1x screen at zoom 1.
 
 ## Done when
 
@@ -244,6 +268,8 @@ The picture shows two cards of the `preview` command (creatures at their last fo
 4. Running the demo again within 2 minutes makes the Codex card say `QUEST CLEAR! x2` and `+60 XP`.
    The card that takes an agent to 500 XP says `LEVEL UP!`, shows `LV 2` and blinks its bar.
 5. `herdr-app do toast-chroma.preview` shows a `LV 50` card whose creature wears an item: dots fly from it once and on to a mob that came in from the right, the mob bursts, an item pops out of it, and after about 3 s the text shows with a last line `◆ LOOT ·` and the item's name.
-   Eight more times, each after the card before has left, show in turn: a golden mob and `GOLDEN QUEST!`; three mobs and `QUEST CLEAR! x3`; a creature that blinks into its last form after the fight, then `EVOLVED!` and `LV 46`; a horned skull that stands and fades, then `BOSS APPEARED!` and a small skull over the creature; a small reddish skull with `12m` next to it, which slides away after 4 s as the heading turns to `BOSS FLED!`; a fight with that skull and `BOSS DEFEATED!`; a `GAME OVER` card whose creature sinks and dims; a dimmed creature that gets up and fights.
+   Nine more times, each after the card before has left, show in turn: a golden mob and `GOLDEN QUEST!`; three mobs and `QUEST CLEAR! x3`; a creature that blinks into its last form after the fight, then `EVOLVED!` and `LV 46`; a horned skull that stands and fades, then `BOSS APPEARED!` and a small skull over the creature; a small reddish skull with `12m` next to it, which slides away after 4 s as the heading turns to `BOSS FLED!`; a fight with that skull and `BOSS DEFEATED!`; a `GAME OVER` card whose creature sinks and dims; a dimmed creature that gets up and fights; a blue mob and `+100 XP` (magenta and `+150 XP`, orange and `+250 XP` on the next rounds).
 6. With an agent open, the lane under the cards shows its small creature, and a click on it goes to that agent.
+   While the agent works dots run over the creature, and from the first minute the time worked stands in their place.
+   Pointing at the creature shows its label.
 7. With `"cmd-shift-j": "toast-chroma.menu"` in the `global` section of `keys.json`, cmd-shift-j shows the `CHROMA` box; P shows the party, E the gear, Escape closes it and the keyboard goes back to the terminal it was on.
